@@ -1,0 +1,186 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts,algorithmic,algorithm,graphicx,cite,booktabs,url,capt-of}
+\hyphenation{op-tical net-works semi-conduc-tor IEEE-Xplore}
+% Compact float spacing while retaining IEEEtran's type size and column geometry.
+\setlength{\textfloatsep}{6pt plus 1pt minus 2pt}
+\setlength{\floatsep}{5pt plus 1pt minus 2pt}
+\setlength{\intextsep}{5pt plus 1pt minus 2pt}
+\setlength{\abovecaptionskip}{2pt}
+\setlength{\belowcaptionskip}{0pt}
+\makeatletter\setlength{\@dblfptop}{0pt}\makeatother
+\setlength{\abovedisplayskip}{4pt plus 1pt minus 1pt}
+\setlength{\belowdisplayskip}{4pt plus 1pt minus 1pt}
+\setlength{\abovedisplayshortskip}{2pt plus 1pt minus 1pt}
+\setlength{\belowdisplayshortskip}{2pt plus 1pt minus 1pt}
+
+\begin{document}
+\title{Interval-Consistency Testing for Recovery Supervision in Connected Embedded Systems}
+\author{Rupsa Mandal Chakraborty}
+\markboth{IEEE Embedded Systems Letters}{Chakraborty: Interval-Consistency Testing for Recovery Supervision}
+\maketitle
+
+\begin{abstract}
+A safety shutdown does not establish that its initiating defect has disappeared: surviving subsystems may improve a monitored symptom while the defect remains active. This letter presents a lightweight interval-consistency test for externally supervised recovery. Telemetry-indicated subsystem levels are mapped to bounded effect contributions, combined by interval arithmetic, and compared with an uncertainty-bounded measured effect rate. Disjoint intervals produce a nonnegative discrepancy accumulated against an application-selected budget. We evaluate three deterministic prototype trajectories and, separately, a nonlinear thermal simulation with noisy, quantized observations, examining detection, false rejection, delay, comparators, parameter uncertainty, and unmodelled disturbances. The MicroPython implementation is profiled on a Raspberry Pi Pico, with an additional isolated evidence-window update benchmark. A nonlinear parameter-envelope cross-check and budget/sampling sensitivity experiments are also reported. Results do not establish physical sensor validation, universal false-alarm guarantees, causal identification, or complete restoration.
+\end{abstract}
+\begin{IEEEkeywords}
+Embedded systems, recovery supervision, interval arithmetic, model consistency, uncertainty, fault detection.
+\end{IEEEkeywords}
+
+\section{Introduction and Positioning}
+\IEEEPARstart{R}{ecovery} decisions in autonomous embedded systems often rely on a monitored symptom crossing a threshold. This is insufficient when mechanisms other than repair can change that symptom: after shutdown, air cooling and circulation may reduce temperature while residual defect heating persists. Thus, $\text{symptom reversal}\not\Rightarrow\text{defect resolution}$. Model-based diagnosis (MBD) and fault detection/isolation (FDI) use physical models, residual consistency, and feasible explanations [1]--[5]; related work addresses cyber--physical diagnosis, learned system descriptions, and distributed residuals [6]--[8]. We do not claim novelty for interval arithmetic or residual generation. The narrower contribution is a compact interval-consistency calculation used as an external recovery-supervision primitive on a resource-constrained microcontroller.
+
+The supervisor asks whether an observation remains compatible with the effects that operating subsystems could produce under a specified non-repair model. An incompatibility rejects that explanation under its stated bounds; it neither identifies the physical cause nor proves repair. Contributions are: (i) an embedded test mapping telemetry-indicated operating levels to bounded effect contributions; (ii) a distinction between the original Pico implementation and a separate nonlinear simulation formulation; (iii) nonlinear interval prediction with a lightweight endpoint-distance decision layer; and (iv) a Pico implementation profile covering source size, heap observations, and timing.
+
+\section{Interval-Consistency Method}
+\subsection{Effect and observation intervals}
+For subsystems $S_1,\ldots,S_n$, let $E_i$ denote each characterized effect space (e.g., temperature, pressure, airflow, voltage, or fire risk). For monitored effect $X$, the model selects subsystems whose supplied effect-space descriptions include $X$; this is not a learned dependency graph. If $u_i(t)\in[0,1]$ is the telemetry-indicated operating level, subsystem $i$ contributes
+\begin{equation}
+\mathcal R_i(u_i)=[\underline r_i(u_i),\overline r_i(u_i)].
+\end{equation}
+For the original linear prototype, nominal full-level effect $\mu_i$ and relative characterization uncertainty $\rho_i$ give $\underline r_i=\mu_i u_i-|\mu_i u_i|\rho_i$ and $\overline r_i=\mu_i u_i+|\mu_i u_i|\rho_i$. With $\rho_i=0.10$, air cooling ($\mu_{\rm air}=-4.0~^\circ$C/min) gives $[-4.4u_{\rm air},-3.6u_{\rm air}]$ and circulation ($\mu_{\rm circ}=-2.5~^\circ$C/min) gives $[-2.75u_{\rm circ},-2.25u_{\rm circ}]$, in $^\circ$C/min. These are the original linear effect bounds, not a general nonlinear plant model.
+
+Assuming independent/additive contributions, the aggregate is the Minkowski sum
+\begin{equation}
+\mathcal R_t=\bigoplus_{i\in G_t}\mathcal R_i(u_i(t)),
+\end{equation}
+where interval endpoints are summed and $G_t$ contains modeled contributors. Conservatism depends on the validity of the individual bounds and independence/additivity assumptions; the sum alone does not capture correlations or coupled dynamics. For measured rate $r_t$ with absolute uncertainty $\epsilon_t$, define $\mathcal O_t=[r_t-\epsilon_t,r_t+\epsilon_t]$. Compatibility is $\chi_t=\mathbf1\{\mathcal O_t\cap\mathcal R_t\ne\varnothing\}$ and discrepancy
+\begin{equation}
+d_t=d(\mathcal O_t,\mathcal R_t)=\begin{cases}0,&\mathcal O_t\cap\mathcal R_t\ne\varnothing,\\
+\min_{a\in\mathcal O_t,b\in\mathcal R_t}|a-b|,&\text{otherwise.}\end{cases}
+\label{eq:distance}
+\end{equation}
+A zero discrepancy means only that the observation has not been ruled out by the supplied bounds; it does not prove model correctness.
+
+\subsection{Original and windowed evidence}
+The original Pico v1 code accumulates an unweighted per-sample score $J_L=\sum_{t=1}^{L}d_t$. Given budget $B$, $J_L\le B$ retains the modeled non-repair explanation as possible, while $J_L>B$ rejects it. The prototype uses $B=1.0$, an initial engineering value—not a physical constant, probability, or threshold optimized for a false-alarm rate. Its three hand-built trajectories are not an independent calibration set. Since $d_t$ is in $^\circ$C/min, this unweighted sum is per-sample and depends on sample count and schedule; v1 does not multiply by elapsed time.
+
+The separate nonlinear simulation also evaluates a time-aware leaky formulation. For evidence-window duration $\Delta T$, leakage constant $\tau$, and window-averaged discrepancy $\bar d_k$,
+\begin{equation}
+J_k=e^{-\Delta T/\tau}J_{k-1}+\tau(1-e^{-\Delta T/\tau})\bar d_k.
+\label{eq:leaky}
+\end{equation}
+This is the exact discrete-time response of a first-order leaky accumulator to constant discrepancy over a window. The simulation uses four samples per two-minute window, $\tau=4$ min, and requires two consecutive windows; its persistence statistic is $P=\max_k\min(J_k,J_{k+1})$. This limits indefinite retention of an isolated discrepancy. It is separate from v1, and its threshold/results do not transfer to v1.
+
+The threshold $B$ is an algorithmic tolerance, not a directly measurable plant quantity: it specifies the accumulated inconsistency tolerated before rejecting the non-repair explanation. For a fixed implementation and schedule, it can be calibrated as an upper quantile, $B=\widehat Q_{1-\alpha}(J^{(1)},\ldots,J^{(N)})$, of representative non-repair scores and evaluated on independent trajectories. Here, all 1,200 non-repair calibration scores were zero, yielding degenerate $B=0$. The positive-budget sweep quantified detection sensitivity but did not establish a nonzero false-rejection operating point. Deployment requires representative healthy measurements capturing sensor uncertainty, plant variability, and model mismatch; this empirical calibration is not a guarantee of future false-alarm probability. For v1, $B=1.0$ remains an initial engineering value; sequential likelihood-ratio calibration is a possible extension, not implemented [9].
+
+\section{Nonlinear Model and Embedded Supervisor}
+The decision layer need not use a linear plant. A nonlinear system can be written $\dot{\mathbf x}=f(\mathbf x,\mathbf u,\boldsymbol\theta,\mathbf w)$, with bounded parameters $\boldsymbol\theta\in\Theta$ and disturbances $\mathbf w\in W$. A bounding procedure produces $\mathcal R_t=[\underline r_t,\overline r_t]\supseteq\{g(f(\mathbf x_t,\mathbf u_t,\theta,\mathbf w)):\theta\in\Theta,\mathbf w\in W\}$, which is compared with $\mathcal O_t$ using (1). Prediction may use nonlinear evaluation, interval propagation, verified optimization, or monotonicity analysis; after enclosure construction, the decision requires endpoint comparisons and subtraction.
+
+The simulated state-dependent thermal plant is
+\begin{equation}
+\begin{aligned}
+\dot T&=\frac{q_{\rm defect}+UA(T_a-T)-Q_c\eta_cu_cf(T)}{C}\\
+&\quad-\frac{Q_r\eta_ru_rf(T)}{C}+w,\qquad
+f(T)=1+0.015\max(0,T-25).
+\end{aligned}
+\end{equation}
+It includes thermal capacity $C$, heat exchange $UA$, ambient temperature $T_a$, defect heating $q_{\rm defect}$, cooling/circulation effectiveness $\eta_c,\eta_r$, and disturbance $w$. It is separate from Pico v1's linear effect intervals. Interval propagation uses $C\in[25,35]$, $UA\in[0.35,0.55]$, $T_a\in[24,30]~^\circ$C, $q_{\rm defect}\in[8,13]$, $\eta_c,\eta_r\in[0.85,1]$, and $w\in[-0.025,0.025]$ in the rate equation. Measured temperature and commanded operating levels enter the state-dependent and actuator terms; interval arithmetic propagates the ranges through the rate expression. One configuration yielded $[-0.82644,-0.18080]~^\circ$C/min. This is a parameter-bounded interval, not a probabilistic confidence interval. Natural interval arithmetic is used, not verified global optimization; dependency overestimation can widen or otherwise affect the enclosure. Coverage tests below are empirical simulation checks, not proof of enclosure for every admissible trajectory.
+
+Algorithm~\ref{alg:test} summarizes original v1: read supplied operating levels and measured rate; construct subsystem intervals; Minkowski-sum them; construct the observation interval; compute (1); update $J_t=J_{t-1}+d_t$; reject the specified non-repair explanation iff $J_t>B$. The implementation receives temperature-rate values manually: it does not acquire raw sensor data, perform ADC conversion, estimate derivatives, or synchronize sensors. Pico measurements therefore profile computation on supplied inputs, not a complete sensor-to-decision system.
+\begin{algorithm}[!t]
+\caption{Original Pico v1 interval-consistency test}\label{alg:test}
+\begin{algorithmic}[1]
+\STATE Read supplied operating levels and measured effect rate.
+\STATE Construct subsystem intervals and their Minkowski sum.
+\STATE Construct observation interval and compute $d_t$ using (1).
+\STATE Update $J_t=J_{t-1}+d_t$.
+\STATE Reject the specified non-repair explanation iff $J_t>B$.
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental Evaluation}
+\subsection{Pico v1 deterministic prototype}
+The original implementation uses 10\% relative subsystem uncertainty, $\pm0.10~^\circ$C/min measurement uncertainty, and $B=1.0$; nominal full-level air-cooling and circulation effects are $-4.0$ and $-2.5~^\circ$C/min. Three hand-built trajectories yielded $J_L^{(1)}=0$, $J_L^{(2)}=1.0575$, and $J_L^{(3)}=1.6215$. The first retained a compatible non-repair explanation; the others exceeded the budget, respectively through a large transient and accumulated moderate discrepancies. These examples illustrate the rule, not statistical or safety validation.
+
+\begin{figure*}[!t]
+\vspace{-0.75in}
+\centering
+\begin{minipage}[t]{0.485\textwidth}
+\vspace{0pt}\centering
+\includegraphics[width=\linewidth]{figures/fig1_esar_evidence.pdf}
+\vspace{-1.0in}
+\captionof{figure}{Illustrative windowed ESAR evidence for non-repair and repaired trajectories. The dashed line is the zero-valued empirical non-repair calibration threshold: all 1,200 non-repair training trajectories had zero persistence scores. This degenerate result is a limitation, not a useful nonzero operating budget.}
+\label{fig:evidence}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\textwidth}
+\vspace{0pt}\centering
+\includegraphics[width=\linewidth]{figures/fig2_disturbance_detection.pdf}
+\vspace{-1.0in}
+\captionof{figure}{Detection rate versus sustained unmodelled-disturbance magnitude and duration in the separate fixed-threshold disturbance experiment ($B=10.8451$). This sensitivity map is distinct from the main held-out comparator evaluation and its 65.42\% windowed-ESAR detection result.}
+\label{fig:disturbance}
+\end{minipage}
+\end{figure*}
+
+
+
+\subsection{Separate nonlinear Monte Carlo simulation}
+The nonlinear Colab simulation used 0.5-min steps, 40 steps/trajectory, sensor-noise standard deviation $0.02~^\circ$C, and $0.01~^\circ$C quantization; training and held-out sets each contained 1,200 trajectories/class. It is not a benchmark of Pico v1. The original per-sample simulation formulation achieved 0\% held-out false alarms, 43.17\% detection, and 56.83\% missed recovery. The separate windowed/leaky formulation (four samples/window, two-minute evidence step, $\tau=4$ min, two-window persistence) achieved 65.42\% detection, 0\% false alarms, and 8.88-min mean delay (10-min median; 16-min 90th percentile).
+
+The windowed simulation was compared with instantaneous, point-residual, CUSUM, and minimum-margin methods on the same training/held-out sets. Each method's threshold was calibrated at the 99th percentile of its training non-repair score (larger means greater incompatibility). Table~\ref{tab:comparators} reports held-out outcomes. Point residual and CUSUM detected more repairs in this setting, but with nonzero false rejection; no universal superiority is claimed. In this simulation, false rejection means rejecting non-repair, and detection means rejecting it on a repair trajectory.
+\begin{table}[!t]
+\caption{Separate nonlinear simulation comparator results}\label{tab:comparators}
+\centering\footnotesize
+\begin{tabular}{lcc}\toprule
+Method&False rejection&Detection\\\midrule
+Windowed ESAR&0.00\%&65.42\%\\
+Minimum margin&1.17\%&99.75\%\\
+Instantaneous&0.00\%&67.42\%\\
+Point residual&2.50\%&100.00\%\\
+CUSUM&2.50\%&100.00\%\\\bottomrule
+\end{tabular}
+\end{table}
+
+Minimum margin is a separate comparator, not a replacement for ESAR persistence. For each window, $m_k=\min(o_k^- -r_k^-,r_k^+-o_k^+)$, with observation interval $[o_k^-,o_k^+]$ and model interval $[r_k^-,r_k^+]$. Its trajectory statistic is $M=\min_km_k$; reject non-repair when $M<B_M$. Negative margins mean an observation interval is not fully contained. A lower-tail 1st-percentile calibration on 1,200 training non-repair trajectories gave $B_M=0.0318178~^\circ$C/min; held-out (1,200/class) results were 14 false rejections (1.17\%) and 1,197 detections (99.75\%). Independent validation (1,200/class) gave 18 false rejections (1.50\%) and 1,199 detections (99.92\%). Across 500 bootstrap repetitions, the threshold median was 0.03183 (5th--95th percentiles 0.02466--0.03909). The conservative 5th-percentile threshold $B_M=0.024657$ gave 10 false rejections (0.83\%) and 1,198 detections (99.83\%) on validation. On a fresh test (2,000/class), the original threshold gave 28 false rejections (1.40\%) and 2,000 detections (100\%); the conservative threshold gave 16 (0.80\%) and 1,999 (99.95\%), respectively. These results belong only to the margin comparator. The earlier HOLD baseline below $-4.0~^\circ$C/min was excluded because it coincides with nominal full-level air cooling and is uninformative for the hand-built trajectories.
+
+
+
+\subsection{Coverage, disturbance, and uncertainty}
+Coverage compares each predicted window-rate interval with the corresponding mean simulated true rate. All 12,000 nominal held-out non-repair windows were covered. At interval-width factors 1.0, 0.9, 0.8, 0.7, 0.6, and 0.5, coverage was 100\%, 100\%, 99.96\%, 99.57\%, 97.70\%, and 91.45\%. Across additional operating conditions, mean coverage was 97.45\%; the weakest, weak-actuator condition was 90.23\%. These are empirical rates, not formal guarantees.
+
+The simulation examined residual defect heating, ambient temperature, thermal capacity, heat-exchange variation, cooling degradation, and circulation degradation. These parameters are not all independently identifiable from one temperature trajectory: because heating includes $q_{\rm defect}+UA(T_a-T)$, ambient increase can be observationally equivalent to residual heating. Other subsystem measurements distinguish explanations only when their predicted observations differ and measurements are reliable. A model-violation experiment added sustained unmodelled heating of $0.06~^\circ$C/min: the original envelope covered 29.27\% of resulting trajectory points and final temperature differed from the original ensemble mean by about $0.230~^\circ$C. Repeated-observation updates improved independent prediction errors, but updated coverage remained about 56--69\% in several disturbance cases; this demonstrates model-mismatch sensitivity, not physical validation.
+
+Measurement uncertainty (absolute rate uncertainty, $^\circ$C/min) and subsystem uncertainty (relative fraction) were varied independently from 0.05 to 0.30 in the original sensitivity sweep and have different units. Narrowing interval width increased repair detection, but this changes discrepancy generation and is not a $B$ sweep. In the current windowed configuration, all 1,200 non-repair calibration trajectories had zero persistence scores, so the empirical 99th-percentile threshold was $B=0$. A separate positive-budget sweep used ten thresholds from the 5th--90th percentiles of positive training-repair scores ($B=0.00575$--$0.47146$). Held-out false-recovery remained 0\% at every tested value, while detection decreased from 63.08\% to 7.25\%. Thus, the sweep quantifies a detection--budget response but does not identify a nonzero false-rejection operating point.
+
+\paragraph{Sampling and coupled-plant sensitivity}
+At fixed two-minute windows, sampling periods of 0.25, 0.5, and 1.0 min gave held-out detection of 69.42\%, 68.50\%, and 66.00\%, respectively, with 0\% false-recovery and mean delays of 10.67, 10.40, and 10.53 min. A 300-trial cooling/circulation factorial test produced a mean final-temperature interaction of $0.3667~^\circ$C (median $0.3593~^\circ$C; 95th-percentile absolute value $0.4938~^\circ$C), showing non-additivity. In a 300-trajectory joint stress test, nominal bounds covered 100\% of nominal-plant rates but 45.29\% under combined parameter mismatch; expanded bounds restored coverage to 100\% (99.81\% at 0.8 width). A 100,000-point random cross-check found no nominal-envelope violations; this sampled check is not a formal enclosure proof.
+
+\subsection{Pico implementation profile}
+The RP2040 ran MicroPython v1.28.0 (build 2026-04-06) at 125 MHz; \texttt{esar\_core.py} was 3,413 bytes with 1,616 bytes incremental import heap. During five-sample evaluation, free heap fell 1,984 bytes immediately and 864 bytes after garbage collection, returning near baseline after result deletion; these are not peak-heap or complete-flash measurements. Across 2,000 runs after 50 warm-ups, full ESAR evaluation took mean/median 2.504/2.450 ms, P95/P99 2.806/2.854 ms, and maximum 8.798 ms; the threshold baseline mean/maximum was 69.59/181 $\mu$s. A separate isolated evidence-window update benchmark measured median 97.35 $\mu$s (range 96.99--97.62 $\mu$s; five batches of 20,000). It includes the recurrence, two-window persistence comparison, and MicroPython function-call/tuple-return overhead, but excludes sensor acquisition and interval construction; it is an observed update cost, not pure arithmetic time or WCET. Full-trajectory reevaluation for 5, 10, 20, 50, and 100 samples took 2.485, 4.464, 8.400, 20.264, and 41.142 ms. GC was invoked before timing but not confirmed disabled during timed regions. Sensor acquisition and telemetry I/O were excluded. Against an assumed 500-ms supervisor interval, full-evaluation mean and maximum are 0.50\% and 1.76\% workload ratios, not measured end-to-end duty cycle.
+\begin{table}[!t]
+\caption{Pico v1 timing and scaling measurements}\label{tab:embedded}
+\centering\footnotesize
+\begin{tabular}{lc}\toprule
+Measurement&Result\\\midrule
+Five-sample mean / median&2.504 / 2.450 ms\\
+P95 / P99 / maximum&2.806 / 2.854 / 8.798 ms\\
+Threshold baseline mean / maximum&69.59 / 181 $\mu$s\\
+Incremental window update (median; range)&97.35; 96.99--97.62 $\mu$s\\
+Full trajectory: 5 / 10 samples&2.485 / 4.464 ms\\
+20 / 50 / 100 samples&8.400 / 20.264 / 41.142 ms\\
+MicroPython / clock&v1.28.0 / 125 MHz\\
+Source size / import heap&3,413 / 1,616 bytes\\\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion and Conclusion}
+The test rejects a specified non-repair explanation only relative to supplied subsystem effects and uncertainty bounds. Omitted or incorrectly bounded residual heating, ambient exchange, thermal mass, actuator degradation, or other mechanisms can make discrepancy reflect model incompleteness rather than repair. The nonlinear simulation includes several such mechanisms; Pico v1 includes only its specified cooling and circulation intervals. The formulations must not be conflated: v1 uses unweighted $J_L$ and initial $B=1.0$, whereas the simulation separately uses a two-minute window and four-minute leakage constant. The nonlinear plant step was 0.5 min; Pico used manually supplied rates and an assumed 0.5-s interval. Its $\pm0.10~^\circ$C/min uncertainty is an input assumption, not derived from a sensor/ADC chain; no raw-reading estimator or sensor characterization is claimed.
+
+Monte Carlo results depend on an assumed plant and sensor-noise model, not independent physical ground truth, and do not establish real-world false-recovery probabilities. Timing is not WCET; GC behaviour is incompletely documented, and sensor acquisition, graph construction, and telemetry I/O are excluded. Interval incompatibility is not causal identification: the method does not intervene or provide a structural causal model. Observationally equivalent explanations remain unresolved, and exceeding the budget does not prove complete physical restoration.
+
+This letter presented a lightweight interval-consistency supervisor, distinguishing Pico v1 from the nonlinear simulation and its separate comparators. Future work will validate physical sensors, strengthen enclosure verification, and measure worst-case end-to-end costs.
+
+\section*{Data and Code Availability}
+Code, simulation notebooks, and figure scripts will be archived at: https://github.com/RupsaMC/Recovery-Certification-Supervision
+
+\begin{thebibliography}{9}\footnotesize
+\bibitem{chen} J. Chen and R. J. Patton, \emph{Robust Model-Based Fault Diagnosis for Dynamic Systems}. Kluwer, 1999.
+\bibitem{iser} R. Isermann, \emph{Fault-Diagnosis Systems: An Introduction from Fault Detection to Fault Tolerance}. Springer, 2006.
+\bibitem{mbd} M. Blanke et al., \emph{Diagnosis and Fault-Tolerant Control}, 3rd ed. Springer, 2016.
+\bibitem{bunte} A. Bunte, B. Stein, and O. Niggemann, ``Model-Based Diagnosis for Cyber-Physical Production Systems Based on Machine Learning and Residual-Based Diagnosis Models,'' in \emph{Proc. AAAI}, vol. 33, no. 1, 2019, pp. 2727--2735.
+\bibitem{diedrichres} A. Diedrich and O. Niggemann, ``On residual-based diagnosis of physical systems,'' \emph{Eng. Appl. Artif. Intell.}, vol. 109, Art. no. 104636, 2022.
+\bibitem{zhao} D. Zhao, F. Fu, D. Wang, and Y. Shi, ``Fault diagnosability evaluation for interconnected large-scale cyber--physical systems,'' \emph{Automatica}, vol. 168, Art. no. 112090, 2024.
+\bibitem{diedrichlearn} A. Diedrich, L. Moddemann, and O. Niggemann, ``Learning system descriptions for cyber-physical systems,'' \emph{IFAC-PapersOnLine}, vol. 58, no. 4, pp. 628--633, 2024.
+\bibitem{liang} L. Liang et al., ``Distributed cyber attack detection and physical fault diagnosis for a class of interconnected large-scale systems,'' \emph{ISA Trans.}, vol. 148, pp. 182--190, 2024.
+\bibitem{basseville} M. Basseville and I. V. Nikiforov, \emph{Detection of Abrupt Changes: Theory and Application}. Prentice Hall, 1993.
+\end{thebibliography}
+\end{document}
